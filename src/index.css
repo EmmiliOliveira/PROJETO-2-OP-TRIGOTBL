@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    margin: 0;
+    padding: 0;
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+
+  .font-mono-tabular {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Living 3D cartoon simulation motion (Ken Burns + gentle buoyancy float) */
+@keyframes dioramaFloat {
+  0% {
+    transform: scale(1.03) translate3d(0px, 0px, 0px);
+  }
+  50% {
+    transform: scale(1.09) translate3d(-6px, -4px, 0px);
+  }
+  100% {
+    transform: scale(1.03) translate3d(0px, 0px, 0px);
+  }
+}
+
+/* Animated arrow flow between active and next stage */
+@keyframes arrowPulseFlow {
+  0%, 100% {
+    transform: translateX(-2px);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translateX(3px);
+    opacity: 1;
+  }
+}
+
+/* Subtle shimmer sweep for active water/motion feel */
+@keyframes waterShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+
+.animate-diorama-live {
+  animation: dioramaFloat 9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-arrow-flow {
+  animation: arrowPulseFlow 1.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-water-shimmer {
+  animation: waterShimmer 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-diorama-live,
+  .animate-arrow-flow,
+  .animate-water-shimmer {
+    animation: none !important;
+  }
+}

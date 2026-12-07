@@ -1,0 +1,6 @@
+{
+  "name": "TBL APP - Operação Trigo OCRIM",
+  "description": "Aplicativo operacional Transportes Bertolini Ltda. para registro em tempo real de etapas, paralisações e geração automática da planilha Excel da Operação Trigo OCRIM Belém.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

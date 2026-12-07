@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
-import { CheckCircle2, FileSpreadsheet, FileText, Info, X } from 'lucide-react';
-import type { Operation } from '../types/operation';
+import {
+  CheckCircle2,
+  FileSpreadsheet,
+  FileText,
+  Info,
+  Pencil,
+  X,
+} from 'lucide-react';
+import type { Operation, PauseRecord } from '../types/operation';
 import {
   STAGE_DEFINITIONS,
   formatDurationClock,
@@ -11,18 +18,31 @@ import {
   mapPausesToStageRows,
 } from '../utils/operationLogic';
 import { exportAndShareOcrimExcel } from '../utils/excelExport';
+import { EditStageModal } from './EditStageModal';
+import { EditPauseModal } from './EditPauseModal';
 
 interface OperationDetailModalProps {
   operation: Operation;
   onClose: () => void;
+  onEditStageTime: (stageIndex: number, newIso: string) => void;
+  onEditPause: (
+    pauseId: string,
+    patch: { motivo: string; startTimestamp: string; endTimestamp: string | null }
+  ) => void;
+  onDeletePause: (pauseId: string) => void;
 }
 
 export const OperationDetailModal: React.FC<OperationDetailModalProps> = ({
   operation,
   onClose,
+  onEditStageTime,
+  onEditPause,
+  onDeletePause,
 }) => {
   const [notice, setNotice] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [editingStageIdx, setEditingStageIdx] = useState<number | null>(null);
+  const [editingPause, setEditingPause] = useState<PauseRecord | null>(null);
 
   const mappedPauses = mapPausesToStageRows(operation.pauses);
   const totalPausedMs = getTotalPausedMs(operation);
@@ -71,8 +91,12 @@ export const OperationDetailModal: React.FC<OperationDetailModalProps> = ({
           </button>
         </div>
 
-        {/* Body: Exact OCRIM Belém Spreadsheet Preview */}
+        {/* Body: Exact OCRIM Belém Spreadsheet Preview with Inline Edit Triggers */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
+          <p className="text-xs font-medium text-[#557494]">
+            Toque no ícone de lápis em qualquer etapa ou paralisação para corrigir horários ou motivos antes de exportar o Excel.
+          </p>
+
           <div className="overflow-x-auto rounded-xl border border-[#70ad47]">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
@@ -112,7 +136,19 @@ export const OperationDetailModal: React.FC<OperationDetailModalProps> = ({
                         {formatExcelDate(stageRec?.timestamp)}
                       </td>
                       <td className="px-2 py-1.5 border border-black/25 text-center font-mono-tabular whitespace-nowrap">
-                        {formatExcelTime(stageRec?.timestamp)}
+                        <div className="inline-flex items-center gap-1.5">
+                          <span>{formatExcelTime(stageRec?.timestamp)}</span>
+                          {stageRec?.timestamp && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingStageIdx(idx)}
+                              aria-label={`Editar horário de ${def.label}`}
+                              className="p-1 rounded-md text-[#2c66a3] hover:bg-[#e6f1fb] cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="px-2 py-1.5 border border-black/25 text-center font-mono-tabular whitespace-nowrap">
                         {pauseRec ? formatExcelPauseDateTime(pauseRec.startTimestamp) : ''}
@@ -121,7 +157,21 @@ export const OperationDetailModal: React.FC<OperationDetailModalProps> = ({
                         {pauseRec ? formatExcelPauseDateTime(pauseRec.endTimestamp) : ''}
                       </td>
                       <td className="px-2.5 py-1.5 border border-black/25 text-center">
-                        {pauseRec ? pauseRec.motivo : ''}
+                        {pauseRec ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <span>{pauseRec.motivo}</span>
+                            <button
+                              type="button"
+                              onClick={() => setEditingPause(pauseRec)}
+                              aria-label={`Editar ou apagar paralisação ${pauseRec.motivo}`}
+                              className="p-1 rounded-md text-[#9a6700] hover:bg-[#fef6dc] cursor-pointer shrink-0"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          ''
+                        )}
                       </td>
                     </tr>
                   );
@@ -130,8 +180,7 @@ export const OperationDetailModal: React.FC<OperationDetailModalProps> = ({
             </table>
           </div>
 
-          {/* Downtime Summary */}
-          <div className="flex items-center justify-between text-xs font-semibold text-[#14375a] bg-[#deebf7] rounded-xl px-3.5 py-2.5 border border-[#9bc2e6]">
+          <div className="flex items-center justify-between text-xs font-semibold text-[#164069] bg-[#f2f7fc] rounded-2xl px-3.5 py-2.5 border border-[#d4e4f4]">
             <span>Tempo total paralisado:</span>
             <span className="font-mono-tabular font-extrabold">
               {totalPausedMs > 0 ? formatDurationClock(totalPausedMs) : '00:00 (sem paralisações)'}
@@ -141,20 +190,20 @@ export const OperationDetailModal: React.FC<OperationDetailModalProps> = ({
           {notice && (
             <div
               role="status"
-              className="rounded-xl px-3.5 py-2.5 text-xs font-semibold bg-[#fef9e7] border border-[#c59b00] text-[#5c4200] flex items-center gap-2"
+              className="rounded-2xl px-3.5 py-2.5 text-xs font-semibold bg-[#fef6dc] border border-[#e3c05e] text-[#5c4200] flex items-center gap-2 overflow-hidden"
             >
               {notice.includes('sucesso') ? (
-                <CheckCircle2 className="w-4 h-4 text-[#548235] shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-[#4a782d] shrink-0" />
               ) : (
                 <Info className="w-4 h-4 shrink-0" />
               )}
-              <span>{notice}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{notice}</span>
             </div>
           )}
         </div>
 
         {/* Footer Actions */}
-        <div className="px-4 sm:px-5 py-3.5 bg-[#deebf7] border-t border-[#9bc2e6] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="px-4 sm:px-5 py-3.5 bg-[#f2f7fc] border-t border-[#d4e4f4] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <button
             type="button"
             onClick={() =>
@@ -162,7 +211,7 @@ export const OperationDetailModal: React.FC<OperationDetailModalProps> = ({
                 'Modelo de relatório PDF ainda não anexado. Botão pronto para futura ativação.'
               )
             }
-            className="min-h-[46px] px-4 rounded-xl bg-[#c55a11] hover:bg-[#b04f0e] border-2 border-[#833c0c] text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
+            className="min-h-[48px] px-4 rounded-2xl bg-gradient-to-b from-[#d4671b] to-[#b8510d] border border-[#8f3f09] text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             <FileText className="w-4 h-4" />
             <span>ENVIAR RELATÓRIO</span>
@@ -172,13 +221,44 @@ export const OperationDetailModal: React.FC<OperationDetailModalProps> = ({
             type="button"
             onClick={handleExportExcel}
             disabled={exporting}
-            className="min-h-[46px] px-4 rounded-xl bg-[#548235] hover:bg-[#466e2c] disabled:opacity-60 border-2 border-[#385723] text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
+            className="min-h-[48px] px-4 rounded-2xl bg-gradient-to-b from-[#5d923c] to-[#4a782d] disabled:opacity-60 border border-[#395e22] text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span>{exporting ? 'GERANDO...' : 'ENVIAR EXCEL'}</span>
           </button>
         </div>
       </div>
+
+      {editingStageIdx !== null && operation.stages[editingStageIdx]?.timestamp && (
+        <EditStageModal
+          stageIndex={editingStageIdx}
+          currentTimestamp={operation.stages[editingStageIdx].timestamp!}
+          canUndoStage={false}
+          onCancel={() => setEditingStageIdx(null)}
+          onSave={(newIso) => {
+            onEditStageTime(editingStageIdx, newIso);
+            setEditingStageIdx(null);
+            setNotice('Horário da etapa atualizado.');
+          }}
+        />
+      )}
+
+      {editingPause && (
+        <EditPauseModal
+          pause={editingPause}
+          onCancel={() => setEditingPause(null)}
+          onSave={(patch) => {
+            onEditPause(editingPause.id, patch);
+            setEditingPause(null);
+            setNotice('Paralisação atualizada.');
+          }}
+          onDelete={() => {
+            onDeletePause(editingPause.id);
+            setEditingPause(null);
+            setNotice('Paralisação removida.');
+          }}
+        />
+      )}
     </div>
   );
 };

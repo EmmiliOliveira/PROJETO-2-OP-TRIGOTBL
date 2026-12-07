@@ -465,58 +465,167 @@ export function getOperationElapsedMs(operation: Operation, nowMs: number = Date
 }
 
 /**
- * Deterministic initial seed operations modeled directly from the attached OCRIM Belém PDF
- * (NAVIO: APOGEE SPIRIT, PLF: JOAQUIM TBL 88, Balsas 715 and 431 with "sugador com problema").
+ * Undoes the most recently registered stage so the operator can re-register it
+ * if tapped accidentally.
  */
-export function createSeedOperations(): Operation[] {
-  return [
-    {
-      id: 'seed_op_431',
-      sequenceNumber: 2,
-      code: 'OP_OCRIM_26102026_431_APOGEE SPIRIT',
-      navio: 'APOGEE SPIRIT',
-      plf: 'JOAQUIM TBL 88',
-      balsa: '431',
-      createdAt: '2026-10-26T05:05:00.000',
-      completedAt: '2026-10-28T14:34:00.000',
-      status: 'CONCLUIDA',
-      stages: [
-        { key: 'SAIDA_DA_BOIA', timestamp: '2026-10-26T05:05:00.000' },
-        { key: 'ATRACACAO_NA_OCRIM', timestamp: '2026-10-26T06:55:00.000' },
-        { key: 'INICIO', timestamp: '2026-10-26T09:04:00.000' },
-        { key: 'TERMINO', timestamp: '2026-10-28T12:27:00.000' },
-        { key: 'DESATRACACAO_NA_OCRIM', timestamp: '2026-10-28T13:28:00.000' },
-        { key: 'CHEGADA_NA_BOIA', timestamp: '2026-10-28T14:34:00.000' },
-      ],
-      pauses: [
-        {
-          id: 'seed_pause_431',
-          stageIndex: 0,
-          startTimestamp: '2026-10-27T04:50:00.000',
-          endTimestamp: '2026-10-27T19:47:00.000',
-          motivo: 'sugador com problema',
-        },
-      ],
-    },
-    {
-      id: 'seed_op_715',
-      sequenceNumber: 1,
-      code: 'OP_OCRIM_20102026_715_APOGEE SPIRIT',
-      navio: 'APOGEE SPIRIT',
-      plf: 'JOAQUIM TBL 88',
-      balsa: '715',
-      createdAt: '2026-10-20T03:30:00.000',
-      completedAt: '2026-10-21T18:35:00.000',
-      status: 'CONCLUIDA',
-      stages: [
-        { key: 'SAIDA_DA_BOIA', timestamp: '2026-10-20T03:30:00.000' },
-        { key: 'ATRACACAO_NA_OCRIM', timestamp: '2026-10-20T05:10:00.000' },
-        { key: 'INICIO', timestamp: '2026-10-20T08:26:00.000' },
-        { key: 'TERMINO', timestamp: '2026-10-21T16:56:00.000' },
-        { key: 'DESATRACACAO_NA_OCRIM', timestamp: '2026-10-21T17:28:00.000' },
-        { key: 'CHEGADA_NA_BOIA', timestamp: '2026-10-21T18:35:00.000' },
-      ],
-      pauses: [],
-    },
-  ];
+export function undoLastStage(operation: Operation): Operation {
+  let lastRegisteredIdx = -1;
+  for (let i = operation.stages.length - 1; i >= 0; i -= 1) {
+    if (operation.stages[i].timestamp !== null) {
+      lastRegisteredIdx = i;
+      break;
+    }
+  }
+  if (lastRegisteredIdx === -1) {
+    return operation;
+  }
+  const updatedStages = operation.stages.map((stage, i) =>
+    i === lastRegisteredIdx ? { ...stage, timestamp: null } : stage
+  );
+  return {
+    ...operation,
+    stages: updatedStages,
+  };
 }
+
+/**
+ * Updates the recorded timestamp of a specific registered stage.
+ */
+export function updateStageTimestamp(
+  operation: Operation,
+  stageIndex: number,
+  newTimestampIso: string
+): Operation {
+  if (stageIndex < 0 || stageIndex >= operation.stages.length) {
+    return operation;
+  }
+  const parsed = new Date(newTimestampIso);
+  if (Number.isNaN(parsed.getTime())) {
+    return operation;
+  }
+  const updatedStages = operation.stages.map((stage, i) =>
+    i === stageIndex ? { ...stage, timestamp: parsed.toISOString() } : stage
+  );
+  return {
+    ...operation,
+    stages: updatedStages,
+  };
+}
+
+/**
+ * Edits an existing pause's reason and/or start/end timestamps.
+ */
+export function updatePause(
+  operation: Operation,
+  pauseId: string,
+  patch: {
+    motivo?: string;
+    startTimestamp?: string;
+    endTimestamp?: string | null;
+  }
+): Operation {
+  const exists = operation.pauses.some((p) => p.id === pauseId);
+  if (!exists) return operation;
+
+  const updatedPauses = operation.pauses.map((p) => {
+    if (p.id !== pauseId) return p;
+    const nextMotivo =
+      patch.motivo !== undefined && patch.motivo.trim()
+        ? patch.motivo.trim()
+        : p.motivo;
+    let nextStart = p.startTimestamp;
+    if (patch.startTimestamp !== undefined) {
+      const d = new Date(patch.startTimestamp);
+      if (!Number.isNaN(d.getTime())) {
+        nextStart = d.toISOString();
+      }
+    }
+    let nextEnd = p.endTimestamp;
+    if (patch.endTimestamp !== undefined) {
+      if (patch.endTimestamp === null) {
+        nextEnd = null;
+      } else {
+        const d = new Date(patch.endTimestamp);
+        if (!Number.isNaN(d.getTime())) {
+          nextEnd = d.toISOString();
+        }
+      }
+    }
+    return {
+      ...p,
+      motivo: nextMotivo,
+      startTimestamp: nextStart,
+      endTimestamp: nextEnd,
+    };
+  });
+
+  return {
+    ...operation,
+    pauses: updatedPauses,
+  };
+}
+
+/**
+ * Deletes a specific pause from an operation. If the deleted pause was the only
+ * open pause on a PARALISADA operation, automatically returns status to EM_ANDAMENTO.
+ */
+export function deletePause(operation: Operation, pauseId: string): Operation {
+  const remaining = operation.pauses.filter((p) => p.id !== pauseId);
+  if (remaining.length === operation.pauses.length) {
+    return operation;
+  }
+  const stillHasOpenPause = remaining.some((p) => p.endTimestamp === null);
+  const nextStatus =
+    operation.status === 'PARALISADA' && !stillHasOpenPause
+      ? 'EM_ANDAMENTO'
+      : operation.status;
+
+  return {
+    ...operation,
+    status: nextStatus,
+    pauses: remaining,
+  };
+}
+
+/**
+ * Converts an ISO timestamp to local YYYY-MM-DD string for HTML date inputs.
+ */
+export function toLocalDateInputValue(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/**
+ * Converts an ISO timestamp to local HH:MM string for HTML time inputs.
+ */
+export function toLocalTimeInputValue(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/**
+ * Combines local YYYY-MM-DD and HH:MM strings into a valid ISO timestamp.
+ */
+export function combineLocalDateAndTimeToIso(
+  dateStr: string,
+  timeStr: string
+): string | null {
+  if (!dateStr || !timeStr) return null;
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  const timeMatch = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(timeStr.trim());
+  if (!dateMatch || !timeMatch) return null;
+  const year = Number(dateMatch[1]);
+  const month = Number(dateMatch[2]) - 1;
+  const day = Number(dateMatch[3]);
+  const hours = Number(timeMatch[1]);
+  const minutes = Number(timeMatch[2]);
+  const seconds = timeMatch[3] ? Number(timeMatch[3]) : 0;
+  const constructed = new Date(year, month, day, hours, minutes, seconds, 0);
+  if (Number.isNaN(constructed.getTime())) return null;
+  return constructed.toISOString();
+}
+

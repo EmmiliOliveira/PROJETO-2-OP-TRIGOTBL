@@ -4,18 +4,24 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { AppScreen, Operation } from './types/operation';
+import type { AppScreen, DeletedOperation, Operation } from './types/operation';
 import {
   createOperation,
+  deletePause,
   finalizeOperation,
   pauseOperation,
   registerNextStage,
   resumeOperation,
+  undoLastStage,
+  updatePause,
+  updateStageTimestamp,
 } from './utils/operationLogic';
 import {
   getNextSequenceNumber,
   loadOperations,
+  loadTrashOperations,
   saveOperations,
+  saveTrashOperations,
 } from './utils/storage';
 import { SplashScreen } from './components/SplashScreen';
 import { HomeScreen } from './components/HomeScreen';
@@ -35,12 +41,18 @@ export default function App() {
     shouldSkipSplash() ? 'HOME' : 'SPLASH'
   );
   const [operations, setOperations] = useState<Operation[]>(() => loadOperations());
+  const [trashOperations, setTrashOperations] = useState<DeletedOperation[]>(() =>
+    loadTrashOperations()
+  );
   const [activeOperationId, setActiveOperationId] = useState<string | null>(null);
 
-  // Persist every operation update to localStorage immediately so no operational data is ever lost
   useEffect(() => {
     saveOperations(operations);
   }, [operations]);
+
+  useEffect(() => {
+    saveTrashOperations(trashOperations);
+  }, [trashOperations]);
 
   const activeOperation = useMemo(
     () => operations.find((op) => op.id === activeOperationId) ?? null,
@@ -58,7 +70,7 @@ export default function App() {
 
   const handleCreateAndStart = useCallback(
     (data: { navio: string; plf: string; balsa: string }) => {
-      const seq = getNextSequenceNumber(operations);
+      const seq = getNextSequenceNumber(operations, trashOperations);
       const newOp = createOperation({
         navio: data.navio,
         plf: data.plf,
@@ -69,7 +81,7 @@ export default function App() {
       setActiveOperationId(newOp.id);
       setScreen('ACTIVE');
     },
-    [operations]
+    [operations, trashOperations]
   );
 
   const handleRegisterStage = useCallback(() => {
@@ -81,6 +93,28 @@ export default function App() {
     );
   }, [activeOperationId]);
 
+  const handleUndoLastStage = useCallback(() => {
+    if (!activeOperationId) return;
+    setOperations((prev) =>
+      prev.map((op) =>
+        op.id === activeOperationId ? undoLastStage(op) : op
+      )
+    );
+  }, [activeOperationId]);
+
+  const handleEditOperationStageTime = useCallback(
+    (operationId: string, stageIndex: number, newIso: string) => {
+      setOperations((prev) =>
+        prev.map((op) =>
+          op.id === operationId
+            ? updateStageTimestamp(op, stageIndex, newIso)
+            : op
+        )
+      );
+    },
+    []
+  );
+
   const handlePauseOperation = useCallback(
     (motivo: string) => {
       if (!activeOperationId) return;
@@ -89,10 +123,35 @@ export default function App() {
           op.id === activeOperationId ? pauseOperation(op, motivo, new Date()) : op
         )
       );
-      // Page 4 requirement: goes directly to Histórico where operation appears as PARALISADA
       setScreen('HISTORY');
     },
     [activeOperationId]
+  );
+
+  const handleEditOperationPause = useCallback(
+    (
+      operationId: string,
+      pauseId: string,
+      patch: { motivo: string; startTimestamp: string; endTimestamp: string | null }
+    ) => {
+      setOperations((prev) =>
+        prev.map((op) =>
+          op.id === operationId ? updatePause(op, pauseId, patch) : op
+        )
+      );
+    },
+    []
+  );
+
+  const handleDeleteOperationPause = useCallback(
+    (operationId: string, pauseId: string) => {
+      setOperations((prev) =>
+        prev.map((op) =>
+          op.id === operationId ? deletePause(op, pauseId) : op
+        )
+      );
+    },
+    []
   );
 
   const handleResumeFromHistory = useCallback((operationId: string) => {
@@ -112,7 +171,6 @@ export default function App() {
 
   const handleFinalizeOperation = useCallback(() => {
     if (!activeOperationId) return;
-    // Page 5 requirement: clicking FINALIZAR immediately saves as CONCLUIDA in Histórico to prevent any loss
     setOperations((prev) =>
       prev.map((op) =>
         op.id === activeOperationId ? finalizeOperation(op, new Date()) : op
@@ -120,6 +178,43 @@ export default function App() {
     );
     setScreen('FINALIZE');
   }, [activeOperationId]);
+
+  const handleMoveToTrash = useCallback(
+    (operationId: string) => {
+      const target = operations.find((op) => op.id === operationId);
+      if (!target) return;
+      const deletedEntry: DeletedOperation = {
+        ...target,
+        deletedAt: new Date().toISOString(),
+      };
+      setOperations((prev) => prev.filter((op) => op.id !== operationId));
+      setTrashOperations((prev) => [deletedEntry, ...prev]);
+      if (activeOperationId === operationId) {
+        setActiveOperationId(null);
+      }
+    },
+    [operations, activeOperationId]
+  );
+
+  const handleRestoreFromTrash = useCallback(
+    (operationId: string) => {
+      const target = trashOperations.find((op) => op.id === operationId);
+      if (!target) return;
+      const { deletedAt: _ignored, ...restored } = target;
+      void _ignored;
+      setTrashOperations((prev) => prev.filter((op) => op.id !== operationId));
+      setOperations((prev) => [restored, ...prev]);
+    },
+    [trashOperations]
+  );
+
+  const handlePermanentDelete = useCallback((operationId: string) => {
+    setTrashOperations((prev) => prev.filter((op) => op.id !== operationId));
+  }, []);
+
+  const handleEmptyTrash = useCallback(() => {
+    setTrashOperations([]);
+  }, []);
 
   if (screen === 'SPLASH') {
     return <SplashScreen onFinish={handleFinishSplash} />;
@@ -151,7 +246,17 @@ export default function App() {
         operation={activeOperation}
         onBackHome={() => setScreen('HOME')}
         onRegisterStage={handleRegisterStage}
+        onUndoLastStage={handleUndoLastStage}
+        onEditStageTime={(stageIndex, newIso) =>
+          handleEditOperationStageTime(activeOperation.id, stageIndex, newIso)
+        }
         onPause={handlePauseOperation}
+        onEditPause={(pauseId, patch) =>
+          handleEditOperationPause(activeOperation.id, pauseId, patch)
+        }
+        onDeletePause={(pauseId) =>
+          handleDeleteOperationPause(activeOperation.id, pauseId)
+        }
         onFinalize={handleFinalizeOperation}
       />
     );
@@ -172,9 +277,17 @@ export default function App() {
   return (
     <HistoryScreen
       operations={operations}
+      trashOperations={trashOperations}
       onBackHome={() => setScreen('HOME')}
       onResumeOperation={handleResumeFromHistory}
       onContinueActiveOperation={handleContinueActiveFromHistory}
+      onMoveToTrash={handleMoveToTrash}
+      onRestoreFromTrash={handleRestoreFromTrash}
+      onPermanentDelete={handlePermanentDelete}
+      onEmptyTrash={handleEmptyTrash}
+      onEditOperationStageTime={handleEditOperationStageTime}
+      onEditOperationPause={handleEditOperationPause}
+      onDeleteOperationPause={handleDeleteOperationPause}
     />
   );
 }

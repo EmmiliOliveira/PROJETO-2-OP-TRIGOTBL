@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 
 interface LogoProps {
   className?: string;
@@ -7,19 +7,34 @@ interface LogoProps {
 }
 
 /**
- * Faithful vector mark of Transportes Bertolini Ltda. (TBL) matching the corporate PDF mockups.
+ * Official Transportes Bertolini Ltda. (TBL) mark using the user's PNG on light surfaces
+ * and high-contrast vector mark on dark navy splash screens (with SVG fallback).
  */
 export const TblLogo: React.FC<LogoProps> = ({
   className = '',
   size = 'md',
   onDark = false,
 }) => {
+  const [imgError, setImgError] = useState(false);
+
   const dimensions =
     size === 'sm'
       ? 'h-10 w-auto'
       : size === 'lg'
         ? 'h-24 w-auto'
         : 'h-16 w-auto';
+
+  if (!onDark && !imgError) {
+    return (
+      <img
+        src="/assets/aistudio/image_d4952cd3.png"
+        alt="TBL Transportes Bertolini Ltda."
+        referrerPolicy="no-referrer"
+        onError={() => setImgError(true)}
+        className={`${dimensions} object-contain select-none ${className}`}
+      />
+    );
+  }
 
   const subtitleColor = onDark ? '#e6f1fb' : '#0f1f33';
   const strokeOutline = onDark ? 'rgba(255,255,255,0.28)' : 'none';

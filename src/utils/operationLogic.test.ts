@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   buildOperationCode,
   buildTimelineNodes,
+  combineLocalDateAndTimeToIso,
   createOperation,
+  deletePause,
   finalizeOperation,
   formatDurationClock,
   formatExcelDate,
@@ -19,6 +21,11 @@ import {
   pauseOperation,
   registerNextStage,
   resumeOperation,
+  toLocalDateInputValue,
+  toLocalTimeInputValue,
+  undoLastStage,
+  updatePause,
+  updateStageTimestamp,
   validateOperationSetup,
 } from './operationLogic';
 
@@ -164,4 +171,71 @@ test('buildTimelineNodes inserts yellow pause nodes immediately after the paused
 
   assert.equal(getOperationElapsedMs(op, t0.getTime() + 125_000), 125_000);
 });
+
+test('undoLastStage reverts the latest registered stage and allows re-registration', () => {
+  const t0 = new Date(2026, 9, 26, 8, 0, 0);
+  let op = createOperation({
+    navio: 'APOGEE SPIRIT',
+    plf: 'JOAQUIM TBL 88',
+    balsa: '715',
+    sequenceNumber: 1,
+    now: t0,
+  });
+
+  // Undoing when 0 stages are registered is a safe no-op
+  assert.equal(getNextStageIndex(undoLastStage(op)), 0);
+
+  op = registerNextStage(op, t0);
+  op = registerNextStage(op, new Date(t0.getTime() + 60_000));
+  assert.equal(getNextStageIndex(op), 2);
+
+  op = undoLastStage(op);
+  assert.equal(getNextStageIndex(op), 1);
+  assert.equal(op.stages[1].timestamp, null);
+  assert.ok(op.stages[0].timestamp);
+
+  // Re-register with a corrected timestamp
+  const corrected = new Date(t0.getTime() + 120_000);
+  op = registerNextStage(op, corrected);
+  assert.equal(getNextStageIndex(op), 2);
+  assert.equal(op.stages[1].timestamp, corrected.toISOString());
+});
+
+test('updateStageTimestamp, updatePause, and deletePause mutate cleanly', () => {
+  const t0 = new Date(2026, 9, 26, 8, 0, 0);
+  let op = createOperation({
+    navio: 'APOGEE SPIRIT',
+    plf: 'JOAQUIM TBL 88',
+    balsa: '431',
+    sequenceNumber: 1,
+    now: t0,
+  });
+
+  op = registerNextStage(op, t0);
+  const editedIso = combineLocalDateAndTimeToIso('2026-10-26', '09:45');
+  assert.ok(editedIso);
+  op = updateStageTimestamp(op, 0, editedIso);
+  assert.equal(toLocalDateInputValue(op.stages[0].timestamp), '2026-10-26');
+  assert.equal(toLocalTimeInputValue(op.stages[0].timestamp), '09:45');
+
+  // Add a pause, edit its reason and timestamps, then delete it
+  op = pauseOperation(op, 'Chuva', new Date(2026, 9, 26, 10, 0, 0));
+  const pauseId = op.pauses[0].id;
+  op = resumeOperation(op, new Date(2026, 9, 26, 11, 0, 0));
+
+  const newStart = combineLocalDateAndTimeToIso('2026-10-26', '10:15')!;
+  const newEnd = combineLocalDateAndTimeToIso('2026-10-26', '11:30')!;
+  op = updatePause(op, pauseId, {
+    motivo: 'Sugador com problema',
+    startTimestamp: newStart,
+    endTimestamp: newEnd,
+  });
+  assert.equal(op.pauses[0].motivo, 'Sugador com problema');
+  assert.equal(toLocalTimeInputValue(op.pauses[0].startTimestamp), '10:15');
+  assert.equal(toLocalTimeInputValue(op.pauses[0].endTimestamp), '11:30');
+
+  op = deletePause(op, pauseId);
+  assert.equal(op.pauses.length, 0);
+});
+
 

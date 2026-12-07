@@ -8,8 +8,11 @@ import {
   Navigation,
   Pause,
   PauseCircle,
+  Pencil,
   Play,
+  RotateCcw,
   Ship,
+  Trash2,
 } from 'lucide-react';
 import type { Operation, PauseRecord, StageKey } from '../types/operation';
 import {
@@ -26,12 +29,21 @@ import {
 } from '../utils/operationLogic';
 import { TblLogo } from './BrandLogos';
 import { PauseModal } from './PauseModal';
+import { EditStageModal } from './EditStageModal';
+import { EditPauseModal } from './EditPauseModal';
 
 interface ActiveOperationScreenProps {
   operation: Operation;
   onBackHome: () => void;
   onRegisterStage: () => void;
+  onUndoLastStage: () => void;
+  onEditStageTime: (stageIndex: number, newIso: string) => void;
   onPause: (motivo: string) => void;
+  onEditPause: (
+    pauseId: string,
+    patch: { motivo: string; startTimestamp: string; endTimestamp: string | null }
+  ) => void;
+  onDeletePause: (pauseId: string) => void;
   onFinalize: () => void;
 }
 
@@ -48,15 +60,20 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
   operation,
   onBackHome,
   onRegisterStage,
+  onUndoLastStage,
+  onEditStageTime,
   onPause,
+  onEditPause,
+  onDeletePause,
   onFinalize,
 }) => {
   const [showPauseModal, setShowPauseModal] = useState(false);
   const [selectedPauseId, setSelectedPauseId] = useState<string | null>(null);
+  const [editingStageIdx, setEditingStageIdx] = useState<number | null>(null);
+  const [editingPause, setEditingPause] = useState<PauseRecord | null>(null);
   const [imgFailed, setImgFailed] = useState<Record<number, boolean>>({});
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  // Tick live Tempo de OP clock every second while operation is active
   useEffect(() => {
     if (operation.status === 'CONCLUIDA') return;
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -64,6 +81,8 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
   }, [operation.status]);
 
   const nextStageIdx = getNextStageIndex(operation);
+  const lastRegisteredIdx = nextStageIdx - 1;
+  const canUndoStage = lastRegisteredIdx >= 0 && operation.status !== 'PARALISADA';
   const allCompleted = isAllStagesCompleted(operation);
   const displayStageIdx = getDisplayStageIndex(operation);
   const currentSimStage = STAGE_DEFINITIONS[displayStageIdx];
@@ -73,7 +92,6 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
   const hasAnyPauseNodes = operation.pauses.length > 0;
   const elapsedMs = getOperationElapsedMs(operation, nowMs);
 
-  // Currently selected pause for expanded detail readout (defaults to latest pause if user clicked)
   const inspectedPause: PauseRecord | null = useMemo(() => {
     if (!selectedPauseId) return null;
     return operation.pauses.find((p) => p.id === selectedPauseId) ?? null;
@@ -111,7 +129,7 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
       </header>
 
       <main className="flex-1 w-full max-w-md md:max-w-3xl mx-auto px-3.5 sm:px-6 py-4 flex flex-col gap-3.5 sm:gap-4">
-        {/* Top Hero Gradient Blue Summary Card with 3 White Metric Tiles (Exact Granel Screenshot 1!) */}
+        {/* Top Hero Gradient Blue Summary Card with 3 White Metric Tiles */}
         <section
           aria-label="Resumo da operação ativa"
           className="w-full rounded-3xl bg-gradient-to-b from-[#4e90d2] to-[#3a7dc1] border border-[#2c66a3] p-3.5 sm:p-4 shadow-[0_10px_24px_-8px_rgba(26,75,130,0.42)] flex flex-col gap-3"
@@ -125,7 +143,6 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
           </h1>
 
           <div className="grid grid-cols-3 gap-2 sm:gap-3">
-            {/* Tile 1: ETAPA / OPERAÇÃO #N */}
             <div className="bg-white rounded-2xl px-2 py-2.5 text-center shadow-xs">
               <p className="text-[10px] sm:text-xs font-semibold text-[#3f678f] leading-tight">
                 OPERAÇÃO
@@ -138,7 +155,6 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
               </p>
             </div>
 
-            {/* Tile 2: BALSA */}
             <div className="bg-white rounded-2xl px-2 py-2.5 text-center shadow-xs">
               <p className="text-[10px] sm:text-xs font-semibold text-[#3f678f] leading-tight">
                 BALSA
@@ -148,7 +164,6 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
               </p>
             </div>
 
-            {/* Tile 3: Tempo de OP */}
             <div className="bg-white rounded-2xl px-2 py-2.5 text-center shadow-xs">
               <p className="text-[10px] sm:text-xs font-semibold text-[#3f678f] leading-tight">
                 Tempo de OP
@@ -165,7 +180,7 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
           aria-label="Simulação 3D da etapa atual"
           className="w-full rounded-3xl bg-white border border-[#d4e4f4] p-2 shadow-[0_8px_24px_-8px_rgba(22,64,105,0.14)]"
         >
-          <div className="relative w-full aspect-[4/3] sm:aspect-[16/9] min-h-[210px] max-h-[320px] rounded-2xl overflow-hidden bg-[#6f8ba6]">
+          <div className="relative w-full aspect-[4/3] sm:aspect-[16/9] min-h-[205px] max-h-[310px] rounded-2xl overflow-hidden bg-[#6f8ba6]">
             {!imgFailed[displayStageIdx] ? (
               <img
                 key={currentSimStage.imagePath}
@@ -220,12 +235,12 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
           </div>
         </section>
 
-        {/* Elevated White Card: Dynamic Timeline (Stages + Yellow Pause Nodes!) + Action Buttons */}
+        {/* Elevated White Card: Dynamic Timeline + Edit/Undo Controls + Action Buttons */}
         <section
           aria-label="Linha do tempo e registro de etapas"
           className="w-full rounded-3xl bg-white border border-[#d4e4f4] px-3 sm:px-5 py-4 sm:py-5 shadow-[0_10px_28px_-8px_rgba(22,64,105,0.14)] flex flex-col gap-4"
         >
-          {/* Timeline Flow: 6 Stage Nodes + Dynamically Inserted Smaller Yellow Pause Nodes */}
+          {/* Timeline Flow: 6 Stage Nodes (tappable to edit time) + Yellow Pause Nodes (tappable to edit/delete) */}
           <div className={hasAnyPauseNodes ? 'overflow-x-auto pb-1 -mx-1 px-1' : ''}>
             <ol
               data-testid="stages-timeline"
@@ -250,7 +265,6 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
                       className="flex items-start shrink-0"
                     >
                       <div className="flex flex-col items-center w-[66px] sm:w-[82px]">
-                        {/* Start & End Time of Pause Above the Yellow Circle */}
                         <div className="min-h-[28px] mb-1.5 flex flex-col items-center justify-end">
                           <span
                             data-testid={`pause-node-times-${pauseNumber}`}
@@ -261,7 +275,6 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
                           </span>
                         </div>
 
-                        {/* Slightly Smaller Yellow Circle with Pause Icon (Exact sketch requirement!) */}
                         <div className="h-10 sm:h-13 flex items-center justify-center">
                           <button
                             type="button"
@@ -270,7 +283,7 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
                                 prev === pause.id ? null : pause.id
                               )
                             }
-                            aria-label={`Paralisação ${pauseNumber}: ${pause.motivo}, das ${formatTimeShort(pause.startTimestamp)} às ${formatTimeShort(pause.endTimestamp)}`}
+                            aria-label={`Paralisação ${pauseNumber}: ${pause.motivo}, das ${formatTimeShort(pause.startTimestamp)} às ${formatTimeShort(pause.endTimestamp)}. Toque para editar ou apagar.`}
                             className={`w-8 h-8 sm:w-10 sm:h-10 rounded-full border-2 flex items-center justify-center transition-transform active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c59b00] ${
                               isSelected
                                 ? 'bg-[#ffd24c] border-[#9a6700] text-[#4a3100] ring-2 ring-[#ffd966]/70 scale-105'
@@ -281,7 +294,6 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
                           </button>
                         </div>
 
-                        {/* Pause Description / Reason Directly in the Scheme */}
                         <span className="mt-1.5 text-center text-[8px] sm:text-[10px] font-extrabold text-[#9a6700] leading-tight">
                           PARALISAÇÃO
                         </span>
@@ -322,7 +334,7 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
                     'bg-[#e06666]/55 border-[#b91c1c] text-[#7f1d1d] shadow-xs';
                 } else if (isCompleted) {
                   circleClasses =
-                    'bg-gradient-to-b from-[#4f8fd0] to-[#3a7dc1] border-[#1f4e79] text-white shadow-sm';
+                    'bg-gradient-to-b from-[#4f8fd0] to-[#3a7dc1] border-[#1f4e79] text-white shadow-sm hover:brightness-105 cursor-pointer';
                 } else if (isNextTarget) {
                   circleClasses =
                     'bg-[#dcecfb] border-[#3a7dc1] text-[#164069] ring-2 ring-[#4f8fd0]/30';
@@ -353,32 +365,42 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
                           : 'flex flex-col items-center w-full'
                       }
                     >
-                      {/* Fixed Registration Time Badge Above Circle */}
+                      {/* Fixed Registration Time Badge Above Circle (clickable to edit when registered) */}
                       <div className="min-h-[28px] mb-1.5 flex items-end justify-center w-full">
                         {isCompleted ? (
-                          <span
+                          <button
+                            type="button"
+                            onClick={() => setEditingStageIdx(idx)}
                             data-testid={`stage-time-${idx}`}
-                            className="font-mono-tabular text-[10px] sm:text-xs font-bold text-[#143b63] bg-[#edf4fb] border border-[#c6dcf2] rounded px-1 sm:px-1.5 py-0.5 leading-none"
+                            aria-label={`Editar horário da etapa ${stage.label}, registrado às ${formatTimeShort(record.timestamp)}`}
+                            className="font-mono-tabular text-[10px] sm:text-xs font-bold text-[#143b63] bg-[#edf4fb] hover:bg-[#dcecfb] border border-[#c6dcf2] rounded px-1 sm:px-1.5 py-0.5 leading-none cursor-pointer transition-colors"
                           >
                             {formatTimeShort(record.timestamp)}
-                          </span>
+                          </button>
                         ) : (
                           <span className="h-4" aria-hidden="true" />
                         )}
                       </div>
 
-                      {/* Stage Circle (+ Inline Arrow when 6-column grid mode) */}
+                      {/* Stage Circle (button when completed so user can tap to edit timestamp) */}
                       <div className="relative flex items-center justify-center w-full h-10 sm:h-13">
-                        <div
-                          className={`w-10 h-10 sm:w-13 sm:h-13 rounded-full border-2 flex items-center justify-center transition-colors duration-150 ${circleClasses}`}
-                          aria-label={`${stage.label}: ${
-                            isCompleted
-                              ? `registrada às ${formatTimeShort(record.timestamp)}`
-                              : 'pendente'
-                          }`}
-                        >
-                          <IconComponent className="w-4 h-4 sm:w-5.5 sm:h-5.5" />
-                        </div>
+                        {isCompleted ? (
+                          <button
+                            type="button"
+                            onClick={() => setEditingStageIdx(idx)}
+                            className={`w-10 h-10 sm:w-13 sm:h-13 rounded-full border-2 flex items-center justify-center transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#164069] ${circleClasses}`}
+                            aria-label={`Editar etapa ${stage.label} (${formatTimeShort(record.timestamp)})`}
+                          >
+                            <IconComponent className="w-4 h-4 sm:w-5.5 sm:h-5.5" />
+                          </button>
+                        ) : (
+                          <div
+                            className={`w-10 h-10 sm:w-13 sm:h-13 rounded-full border-2 flex items-center justify-center transition-colors duration-150 ${circleClasses}`}
+                            aria-label={`${stage.label}: pendente`}
+                          >
+                            <IconComponent className="w-4 h-4 sm:w-5.5 sm:h-5.5" />
+                          </div>
+                        )}
 
                         {!hasAnyPauseNodes && !isLastNode && (
                           <div
@@ -429,12 +451,12 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
             </ol>
           </div>
 
-          {/* Expandable Pause Detail Callout when operator taps a yellow pause node */}
+          {/* Expandable Pause Detail Callout with Edit & Delete Actions */}
           {inspectedPause && (
             <div
               role="region"
               aria-label="Detalhes da paralisação selecionada"
-              className="rounded-2xl bg-[#fef6dc] border border-[#e3c05e] px-3.5 py-2.5 text-xs text-[#5c3d00] flex flex-wrap items-center justify-between gap-2"
+              className="rounded-2xl bg-[#fef6dc] border border-[#e3c05e] px-3.5 py-3 text-xs text-[#5c3d00] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
             >
               <div className="min-w-0">
                 <p className="font-extrabold">Paralisação: {inspectedPause.motivo}</p>
@@ -445,17 +467,32 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
                     : 'Em aberto'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedPauseId(null)}
-                className="text-xs font-extrabold text-[#7a5000] hover:underline px-2 py-1 cursor-pointer"
-              >
-                Fechar
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setEditingPause(inspectedPause)}
+                  className="min-h-[36px] px-3 rounded-xl bg-white hover:bg-[#fff9e8] border border-[#d49a00] text-[#5c3d00] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Editar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeletePause(inspectedPause.id);
+                    setSelectedPauseId(null);
+                  }}
+                  aria-label="Apagar paralisação selecionada"
+                  className="min-h-[36px] px-3 rounded-xl bg-[#fef2f2] hover:bg-[#fee2e2] border border-[#fca5a5] text-[#b91c1c] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Apagar</span>
+                </button>
+              </div>
             </div>
           )}
 
-          {/* Action Row: Signature Gradient Blue REGISTRAR ETAPA (or Cream-Gold FINALIZAR) + Cream-Gold PARALISAR */}
+          {/* Primary & Pause Action Row */}
           <div className="flex items-end justify-center gap-2.5 sm:gap-3.5 pt-1">
             {!allCompleted ? (
               <button
@@ -483,7 +520,6 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
               </button>
             )}
 
-            {/* Right Column: Latest INÍCIO / FIM + Signature Granel Cream-Gold PARALISAR Button */}
             <div className="flex flex-col items-center gap-1.5 shrink-0">
               {latestPause && (
                 <div
@@ -521,6 +557,24 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
             </div>
           </div>
 
+          {/* Undo Last Stage Button + Helpful Hint */}
+          {canUndoStage && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={onUndoLastStage}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#f2f7fc] hover:bg-[#e5f0fb] border border-[#cde0f2] text-[#164069] font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[#3a7dc1]" />
+                <span>Voltar etapa ({STAGE_DEFINITIONS[lastRegisteredIdx].shortLabel})</span>
+              </button>
+
+              <p className="text-[11px] font-medium text-[#557494]">
+                Toque em uma etapa ou paralisação para editar horário
+              </p>
+            </div>
+          )}
+
           {/* Quiet Unboxed Footer Metadata */}
           <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] sm:text-xs font-semibold text-[#557494] border-t border-[#e8f1fa] pt-2.5">
             <span>Navio: {operation.navio}</span>
@@ -540,6 +594,41 @@ export const ActiveOperationScreen: React.FC<ActiveOperationScreenProps> = ({
           onConfirm={(motivo) => {
             setShowPauseModal(false);
             onPause(motivo);
+          }}
+        />
+      )}
+
+      {editingStageIdx !== null && operation.stages[editingStageIdx]?.timestamp && (
+        <EditStageModal
+          stageIndex={editingStageIdx}
+          currentTimestamp={operation.stages[editingStageIdx].timestamp!}
+          canUndoStage={
+            editingStageIdx === lastRegisteredIdx && operation.status !== 'PARALISADA'
+          }
+          onCancel={() => setEditingStageIdx(null)}
+          onSave={(newIso) => {
+            onEditStageTime(editingStageIdx, newIso);
+            setEditingStageIdx(null);
+          }}
+          onUndoStage={() => {
+            onUndoLastStage();
+            setEditingStageIdx(null);
+          }}
+        />
+      )}
+
+      {editingPause && (
+        <EditPauseModal
+          pause={editingPause}
+          onCancel={() => setEditingPause(null)}
+          onSave={(patch) => {
+            onEditPause(editingPause.id, patch);
+            setEditingPause(null);
+          }}
+          onDelete={() => {
+            onDeletePause(editingPause.id);
+            setEditingPause(null);
+            setSelectedPauseId(null);
           }}
         />
       )}

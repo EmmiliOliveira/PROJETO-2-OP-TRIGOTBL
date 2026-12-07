@@ -1,6 +1,8 @@
 import React from 'react';
 import { History, Ship } from 'lucide-react';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { TblLogo } from './BrandLogos';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HomeScreenProps {
   onStartOperation: () => void;
@@ -15,15 +17,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   totalOperationsCount,
   pausedCount,
 }) => {
+  const isOnline = useOnlineStatus();
+
   return (
     <main
-      className="min-h-dvh w-full flex flex-col items-center justify-between px-6 py-10"
+      className="min-h-dvh w-full flex flex-col items-center justify-between px-5 sm:px-6 py-6 sm:py-8"
       style={{
         background:
           'linear-gradient(180deg, #dcecfb 0%, #c8e0f7 52%, #b7d5f4 100%)',
       }}
     >
-      <div className="h-6" aria-hidden="true" />
+      {/* Top Row matching Granel Home Screenshot: Offline ready text + Instalar App button */}
+      <div className="w-full max-w-md md:max-w-2xl flex items-center justify-between gap-3">
+        <span className="text-xs sm:text-sm font-semibold text-[#164069]">
+          {isOnline ? 'Offline pronto' : 'Modo offline ativo'}
+        </span>
+        <PWAInstallButton />
+      </div>
 
       <div className="w-full max-w-md flex flex-col items-center justify-center gap-8">
         <header className="flex flex-col items-center text-center gap-4">

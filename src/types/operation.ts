@@ -46,6 +46,10 @@ export interface Operation {
   pauses: PauseRecord[];
 }
 
+export interface DeletedOperation extends Operation {
+  deletedAt: string; // ISO-8601 timestamp when moved to Lixeira
+}
+
 export type AppScreen =
   | 'SPLASH'
   | 'HOME'
